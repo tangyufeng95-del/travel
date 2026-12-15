@@ -28,11 +28,20 @@ export async function createFirebaseServices() {
   const ai = aiSdk.getAI(app, { backend: new aiSdk.GoogleAIBackend(), useLimitedUseAppCheckTokens: true });
   const model = aiSdk.getGenerativeModel(ai, {
     model: 'gemini-3.8-flash',
-    generationConfig: { responseMimeType: 'application/json', temperature: 0.4 },
+    generationConfig: {
+      responseMimeType: 'application/json',
+      temperature: 0.4,
+      maxOutputTokens: 2048,
+      thinkingConfig: { thinkingLevel: 'LOW' },
+    },
   });
   const chatModel = aiSdk.getGenerativeModel(ai, {
     model: 'gemini-3.8-flash',
     systemInstruction: '你是 Roamwise 旅遊助理，請用繁體中文回答旅行規劃問題。資訊不確定時要明確說明，不可捏造營業時間、票價或即時交通資訊。',
+    generationConfig: {
+      maxOutputTokens: 1024,
+      thinkingConfig: { thinkingLevel: 'LOW' },
+    },
   });
   const generate = async prompt => {
     const result = await model.generateContent(prompt, { timeout: 60000 });
