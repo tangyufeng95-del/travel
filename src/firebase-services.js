@@ -35,7 +35,7 @@ export async function createFirebaseServices() {
     systemInstruction: '你是 Roamwise 旅遊助理，請用繁體中文回答旅行規劃問題。資訊不確定時要明確說明，不可捏造營業時間、票價或即時交通資訊。',
   });
   const generate = async prompt => {
-    const result = await model.generateContent(prompt);
+    const result = await model.generateContent(prompt, { timeout: 60000 });
     return JSON.parse(result.response.text());
   };
 
@@ -55,7 +55,7 @@ export async function createFirebaseServices() {
       const chat = chatModel.startChat();
       return {
         async sendMessage(message) {
-          const result = await chat.sendMessage(message);
+          const result = await chat.sendMessage(message, { timeout: 60000 });
           return result.response.text();
         },
       };
