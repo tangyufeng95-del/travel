@@ -6,38 +6,15 @@ import {
 } from './firebase-config.js';
 
 const SDK = 'https://www.gstatic.com/firebasejs/13.4.0';
-export async function createFirebaseServices(fallback) {
-  if (!isFirebaseConfigured) return { ...fallback, firebaseEnabled: false };
+export async function createFirebaseServices() {
+  if (!isFirebaseConfigured) throw Error('請先在 src/firebase-config.js 填入 Firebase Web app 設定。');
+  if (!isAppCheckConfigured) throw Error('請先在 src/firebase-config.js 填入已註冊的 reCAPTCHA Enterprise site key，才能安全使用 Firebase AI Logic。');
 
   const [{ initializeApp }, authSdk] = await Promise.all([
     import(`${SDK}/firebase-app.js`),
     import(`${SDK}/firebase-auth.js`),
   ]);
   const app = initializeApp(firebaseConfig);
-  if (!isAppCheckConfigured) {
-    const firebaseAuthOnly = authSdk.getAuth(app);
-    const provider = new authSdk.GoogleAuthProvider();
-    const authService = {
-      ready: new Promise(resolve => {
-        const stop = authSdk.onAuthStateChanged(firebaseAuthOnly, user => {
-          stop();
-          resolve(user);
-        });
-      }),
-      currentUser: () => firebaseAuthOnly.currentUser,
-      signIn: async () => (await authSdk.signInWithPopup(firebaseAuthOnly, provider)).user,
-      signOut: () => authSdk.signOut(firebaseAuthOnly),
-    };
-    return {
-      auth: authService,
-      ai: fallback.ai,
-      repo: fallback.repo,
-      routes: fallback.routes,
-      firebaseEnabled: true,
-      firebaseAIEnabled: false,
-    };
-  }
-
   const [{ initializeAppCheck, ReCaptchaEnterpriseProvider }, aiSdk] = await Promise.all([
     import(`${SDK}/firebase-app-check.js`),
     import(`${SDK}/firebase-ai.js`),
@@ -48,7 +25,7 @@ export async function createFirebaseServices(fallback) {
   });
   const auth = authSdk.getAuth(app);
   const provider = new authSdk.GoogleAuthProvider();
-  const ai = aiSdk.getAI(app, { backend: new aiSdk.GoogleAIBackend() });
+  const ai = aiSdk.getAI(app, { backend: new aiSdk.GoogleAIBackend(), useLimitedUseAppCheckTokens: true });
   const model = aiSdk.getGenerativeModel(ai, {
     model: 'gemini-3.8-flash',
     generationConfig: { responseMimeType: 'application/json', temperature: 0.4 },
@@ -100,6 +77,6 @@ export async function createFirebaseServices(fallback) {
     },
   };
 
-  return { auth: firebaseAuth, ai: firebaseAI, repo: fallback.repo, routes: fallback.routes, firebaseEnabled: true, firebaseAIEnabled: true };
+  return { auth: firebaseAuth, ai: firebaseAI, routes: null, firebaseEnabled: true, firebaseAIEnabled: true };
 }
 
