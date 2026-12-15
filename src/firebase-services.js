@@ -44,7 +44,7 @@ export async function createFirebaseServices() {
     },
   });
   const generate = async prompt => {
-    const result = await model.generateContent(prompt, { timeout: 60000 });
+    const result = await model.generateContent(prompt);
     return JSON.parse(result.response.text());
   };
 
@@ -64,7 +64,7 @@ export async function createFirebaseServices() {
       const chat = chatModel.startChat();
       return {
         async sendMessage(message) {
-          const result = await chat.sendMessage(message, { timeout: 60000 });
+          const result = await chat.sendMessage(message);
           return result.response.text();
         },
       };
