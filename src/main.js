@@ -1,42 +1,197 @@
-import {LocalTripRepository,moneyGroups,validateTripForSave} from './services.js';
-import {createFirebaseServices} from './firebase-services.js';
-const repo=new LocalTripRepository();
-const services=await createFirebaseServices();
-const {auth,ai,routes,firebaseEnabled,firebaseAIEnabled}=services;
-if(auth.ready)await auth.ready;
-const app=document.querySelector('#app'),modal=document.querySelector('#modal-root');
-const state={user:auth.currentUser(),screen:'',trips:[],trip:null,day:1,candidates:[],selected:new Set(),messages:[],busy:false,busyAction:'',saveStatus:'',reviewStatus:'',reviewWarnings:[],routeModes:{},routeData:{},formError:{},chatOpen:false,chatBusy:false,chatSession:null,chatMessages:[]};
-const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const fmtDate=s=>s?new Intl.DateTimeFormat('zh-TW',{year:'numeric',month:'short',day:'numeric'}).format(new Date(s)): '尚未保存';
-const fmtMoney=(amount,currency)=>new Intl.NumberFormat('zh-TW',{style:'currency',currency,maximumFractionDigits:0}).format(amount);
-const labels={transit:'大眾運輸',driving:'開車',walking:'步行',mixed:'混合',relaxed:'輕鬆',balanced:'適中',packed:'緊湊'};
-function header(){return `<header class="topbar"><a class="brand" href="#" data-action="home"><span class="brand-mark">✳</span><span>漫遊 Roamwise<small>SMART TRIP PLANNER</small></span></a><div class="top-actions"><span class="badge">${firebaseEnabled?'Firebase 已連線':'展示模式'}</span><div class="user-chip"><span class="avatar">${escape((state.user?.displayName||'旅')[0])}</span><span>${escape(state.user?.displayName||'旅人')}</span></div><button class="btn btn-plain btn-sm" data-action="logout">登出</button></div></header>`}
-function viewLogin(){return `<main class="login-page"><section class="login-visual"><div class="brand" style="color:white"><span class="brand-mark" style="background:#ffffff20">✳</span><span>漫遊 Roamwise<small style="color:#d1dfd3">SMART TRIP PLANNER</small></span></div><div><span class="eyebrow" style="color:#c9dfaa">PLAN LIGHT, TRAVEL DEEP</span><h1>把想去的地方，<br>慢慢排進旅程。</h1><p>從靈感探索、每日安排到交通估時，在一處整理你的下一趟自由行。</p></div><span class="small" style="color:#c3d4c5">你的旅程，由你決定節奏。</span></section><section class="login-content"><div class="login-card"><span class="eyebrow">WELCOME, TRAVELER</span><h2>開始規劃旅程</h2><p class="subtle small">登入個人行程庫，接續你的旅遊靈感。</p><button class="google-btn" data-action="login">◉　使用 Google 登入</button><p class="demo-note">${firebaseEnabled?'使用 Firebase Authentication 進行 Google 登入。':'尚未填入 Firebase Web 設定，現在以本機展示模式運作。'}</p><div class="disclaimer">AI 推薦、路線及價格以實際來源為準；未取得的資料不會推估。</div></div></section></main>`}
-function tripTotals(trip){return moneyGroups(trip.items||[])}
-function totalLabel(trip){const g=tripTotals(trip),keys=Object.keys(g);return keys.length?keys.map(c=>fmtMoney(g[c],c)).join(' · '):'部分價格未提供'}
-function viewDashboard(){const trips=state.trips;return `${header()}<main class="container"><div class="hero-row"><div class="hero-copy"><div class="eyebrow">YOUR TRAVEL COLLECTION</div><h1>每一段旅程，都有自己的節奏。</h1><p>把靈感整理好，出發就更從容。</p></div><button class="btn btn-primary" data-action="new-trip">＋　建立新行程</button></div><div class="dashboard-grid"><section><div class="flex-between" style="margin-bottom:14px"><h3 style="margin:0">我的行程 <span class="subtle">${trips.length}</span></h3><span class="small subtle">依最近更新排序</span></div>${trips.length?`<div class="trip-list">${trips.map(t=>`<article class="trip-card"><div><div class="trip-card-head"><span class="trip-destination">${escape(t.destination)}</span><span class="badge">${labels[t.pacePreference]||'適中'}節奏</span></div><h3>${escape(t.title)}</h3><div class="trip-meta"><span>▦ ${t.daysCount} 天</span><span>↗ ${labels[t.preferredTransport]||'混合'}</span></div></div><div class="trip-card-foot"><div><span class="small subtle">預算合計</span><div class="budget">${escape(totalLabel(t))}</div><span class="small subtle">更新於 ${fmtDate(t.updatedAt)}</span></div><div style="display:flex;gap:6px"><button class="btn btn-outline btn-sm" data-action="open-trip" data-id="${t.id}">開啟</button><button class="btn btn-icon" title="刪除行程" data-action="delete-trip" data-id="${t.id}">⌫</button></div></div></article>`).join('')}</div>`:`<div class="empty-state"><div class="empty-icon">⌁</div><h3>先從一段旅程開始</h3><p class="small">設定目的地與旅行節奏，接著探索想去的地方。</p><button class="btn btn-primary" data-action="new-trip">建立第一個行程</button></div>`}</section><aside class="panel side-panel"><h3>規劃小提醒</h3><div><div class="stat-row"><span>目的地與天數</span><span>先確立旅行輪廓</span></div><div class="stat-row"><span>公開價格</span><span>有來源才列入合計</span></div><div class="stat-row"><span>行程節奏</span><span>保留移動與休息時間</span></div></div><div style="padding-top:10px"><div class="eyebrow">資料模式</div><p class="small subtle" style="line-height:1.7;margin:8px 0 0">行程保存在此瀏覽器；AI 使用 Firebase AI Logic。路線估時尚未連接。</p></div></aside></div></main>`}
-function newTripView(){const f=state.trip||{};return `${header()}<main class="container"><button class="btn btn-plain btn-sm" data-action="home">←　返回行程庫</button><div class="hero-row" style="margin:19px 0 22px"><div class="hero-copy"><div class="eyebrow">NEW JOURNEY</div><h1>先描繪旅程的輪廓</h1><p>完成基本設定後，開始探索適合你的景點。</p></div></div><div class="wizard-layout"><section class="panel"><h3>行程基本設定</h3><p class="small subtle">目的地、天數與主要交通是必要欄位。</p><form id="trip-form" novalidate><div class="field"><label for="destination">目的地 *</label><input id="destination" name="destination" placeholder="例如：日本・京都" value="${escape(f.destination||'')}"/><span class="field-hint">${state.formError.destination||''}</span></div><div class="field"><label for="days">旅遊天數 *</label><input id="days" name="daysCount" type="number" min="1" max="30" step="1" placeholder="1–30 天" value="${escape(f.daysCount||'')}"/><span class="field-hint">${state.formError.daysCount||''}</span></div><div class="field"><label for="transport">主要交通偏好 *</label><select id="transport" name="preferredTransport"><option value="">選擇交通方式</option>${[['transit','大眾運輸'],['driving','開車'],['walking','步行'],['mixed','混合']].map(([v,l])=>`<option value="${v}" ${f.preferredTransport===v?'selected':''}>${l}</option>`).join('')}</select><span class="field-hint">${state.formError.preferredTransport||''}</span></div><div class="field"><label for="pace">行程節奏</label><select id="pace" name="pacePreference">${[['relaxed','輕鬆'],['balanced','適中'],['packed','緊湊']].map(([v,l])=>`<option value="${v}" ${(f.pacePreference||'balanced')===v?'selected':''}>${l}</option>`).join('')}</select></div><button class="btn btn-primary" style="width:100%" type="submit">儲存設定並開始探索　→</button></form></section><section class="panel" style="min-height:370px"><div class="eyebrow">HOW IT WORKS</div><h2 style="margin:9px 0">先找靈感，再排出自己的步調。</h2><p class="subtle" style="line-height:1.8">用自然語言說說你喜歡的風景、飲食或旅遊方式。探索到的候選景點可先加入清單，確認後再產生每日安排。</p><div class="stat-row"><span>01　描述偏好</span><span>自然語言對話</span></div><div class="stat-row"><span>02　挑選候選</span><span>查看資訊與來源</span></div><div class="stat-row"><span>03　產生排程</span><span>再自行編輯時間軸</span></div><p class="demo-note">AI 建議的價格資訊若沒有可確認來源，將保持空白。</p></section></div></main>`}
-function candidateCard(c,i){const picked=state.selected.has(c.name);const price=c.priceAmount&&c.priceSourceUrl?`${fmtMoney(c.priceAmount,c.currency)} <span class="small subtle">${escape(c.priceLabel||'')}</span>`:'';return `<article class="candidate-card"><div class="flex-between"><div><span class="badge">候選 ${i+1}</span><h3 style="margin-top:8px">${escape(c.name)}</h3></div><button class="btn ${picked?'btn-soft':'btn-outline'} btn-sm" data-action="toggle-candidate" data-name="${escape(c.name)}">${picked?'✓ 已加入':'＋ 加入行程'}</button></div><p>${escape(c.description)}</p><div class="meta-line">⌖ ${escape(c.locationText||'')}</div><div class="link-row">${c.officialUrl?`<a href="${escape(c.officialUrl)}" target="_blank" rel="noopener noreferrer">官方網站 ↗</a>`:''}${c.ticketUrl?`<a href="${escape(c.ticketUrl)}" target="_blank" rel="noopener noreferrer">購票資訊 ↗</a>`:''}</div>${price?`<div class="meta-line">價格參考：${price}　<a href="${escape(c.priceSourceUrl)}" target="_blank" rel="noopener noreferrer">價格來源 ↗</a></div>`:`<div class="meta-line" aria-label="尚無可確認價格"></div>`}</article>`}
-function newExploreView(){return `${header()}<main class="container"><button class="btn btn-plain btn-sm" data-action="back-to-form">←　返回行程設定</button><div class="hero-row" style="margin:15px 0 20px"><div class="hero-copy"><div class="eyebrow">EXPLORE ${escape(state.trip.destination).toUpperCase()}</div><h1>${escape(state.trip.title)}</h1><p>${state.trip.daysCount} 天・${labels[state.trip.preferredTransport]}・${labels[state.trip.pacePreference]}節奏</p></div><div class="save-row"><span class="badge">Firebase AI Logic</span><button class="btn btn-primary" data-action="make-schedule" ${state.selected.size?'':'disabled'}>依已選景點產生排程　→</button></div></div><div class="wizard-layout"><aside class="panel"><div class="eyebrow">TRIP BRIEF</div><h3 style="margin-top:8px">探索偏好</h3><p class="small subtle" style="line-height:1.7">例：喜歡自然景觀和在地美食，希望一天安排 2–3 個景點。</p><div class="stat-row"><span>目的地</span><b>${escape(state.trip.destination)}</b></div><div class="stat-row"><span>旅遊天數</span><b>${state.trip.daysCount} 天</b></div><div class="stat-row"><span>已選景點</span><b>${state.selected.size} 個</b></div><div class="review-box"><span class="small">價格規則</span><p class="small subtle" style="margin:7px 0 0;line-height:1.6">只將附有公開來源的價格列入合計。未取得來源時保持空白。</p></div></aside><section class="panel chat-panel"><div class="chat-header"><div><b>旅遊靈感對話</b><div class="small subtle">探索景點與旅行偏好</div></div><span class="badge">Firebase Gemini</span></div><div class="chat-body" id="chat-body">${state.messages.map(m=>`<div class="message ${m.role}">${escape(m.text)}</div>`).join('')}${state.busy?`<div class="message assistant">${state.busyAction==='schedule'?'正在依已選景點安排每日行程…':'正在整理適合你的景點…'}</div>`:''}</div><form class="chat-compose" id="chat-form"><input name="prompt" placeholder="描述你喜歡的旅行方式…" autocomplete="off"/><button class="btn btn-primary" type="submit" ${state.busy?'disabled':''}>探索</button></form>${state.candidates.length?`<div class="candidates"><div class="section-label"><b>為你找到的候選景點</b><span class="small subtle">選取後再產生排程</span></div><div class="candidate-grid">${state.candidates.map(candidateCard).join('')}</div><div class="small subtle" style="margin-top:12px">AI 建議內容請自行確認景點官方資訊。</div></div>`:''}</section></div></main>`}
-function totalsMarkup(trip,day){const all=moneyGroups(trip.items),today=moneyGroups(trip.items.filter(x=>x.dayNumber===day));const lines=g=>Object.keys(g).length?Object.entries(g).map(([c,n])=>`<div class="currency-line">${c}　<b>${fmtMoney(n,c)}</b></div>`).join(''):'<div class="small subtle" style="padding:8px 0">尚無可合計的有來源價格</div>';return `<div class="stat-row"><span>第 ${day} 天小計</span><span></span></div>${lines(today)}<div class="stat-row" style="margin-top:12px"><span>全程預算</span><span></span></div>${lines(all)}`}
-function itemCard(item,index,dayItems){const detail=item.locationText?escape(item.locationText):'位置資訊未提供';const validPrice=Number.isFinite(Number(item.priceAmount))&&item.priceAmount!==null&&item.priceAmount!==''&&item.currency&&/^https:\/\//.test(item.priceSourceUrl||'');const price=validPrice?fmtMoney(item.priceAmount,item.currency):'';const ordered=[...dayItems].sort((a,b)=>a.sortOrder-b.sortOrder);const next=ordered[index+1];const route=next?state.routeData[`${item.id}:${next.id}`]:null;const mode=state.routeModes[`${item.id}:${next.id}`]||state.trip.preferredTransport;const selected=route?.[mode];const routeHtml=next?`<div class="route-card"><div class="route-head"><span>↗ 前往 ${escape(next.placeName)}</span><span>${selected?`約 ${selected.minutes} 分鐘 · ${selected.label}`:'暫無路線資訊'}</span></div><div class="route-options">${[['driving','開車'],['transit','大眾運輸'],['walking','步行']].map(([m,l])=>`<button class="route-option ${mode===m?'active':''}" data-action="route-mode" data-id="${item.id}" data-next="${next.id}" data-mode="${m}">${l} ${route?.[m]?`${route[m].minutes}分`:'暫無路線資訊'}</button>`).join('')}${route?.walking?.minutes>60?'<span class="warning">不建議步行（超過 60 分鐘）</span>':''}</div><span class="small subtle">${route?.notice||'尚未取得路線資料'}。</span></div>`:'';return `${routeHtml}<article class="timeline-item" draggable="true" data-item="${item.id}"><div class="item-top"><div class="time-block">${escape(item.startTime||'09:00')}<div class="small subtle">${escape(item.endTime||'')}</div></div><div class="item-content"><h3>${escape(item.placeName)}</h3><p>${escape(item.description||'')}</p></div><div class="item-controls"><button class="btn btn-icon" title="上移" data-action="move-item" data-id="${item.id}" data-step="-1" ${index===0?'disabled':''}>↑</button><button class="btn btn-icon" title="下移" data-action="move-item" data-id="${item.id}" data-step="1" ${index===ordered.length-1?'disabled':''}>↓</button><button class="btn btn-icon" title="移除景點" data-action="remove-item" data-id="${item.id}">×</button></div></div><div class="time-inputs"><label class="small subtle">開始 <input type="time" value="${escape(item.startTime||'09:00')}" data-field="startTime" data-id="${item.id}"/></label><label class="small subtle">結束 <input type="time" value="${escape(item.endTime||'10:00')}" data-field="endTime" data-id="${item.id}"/></label></div><div class="item-details"><div>⌖ ${detail}<br><span class="subtle">${escape(item.aiReason||'手動加入，可自行安排。')}</span></div><div><div class="price-edit"><span>價格</span><input type="number" min="0" step="1" placeholder="未提供" value="${item.priceAmount??''}" data-field="priceAmount" data-id="${item.id}"/><select data-field="currency" data-id="${item.id}" aria-label="幣別"><option value="">幣別</option>${['JPY','TWD','USD','EUR'].map(c=>`<option ${item.currency===c?'selected':''}>${c}</option>`).join('')}</select></div><label class="small subtle" style="display:block;margin-top:7px">價格來源 URL <input class="inline-input" type="url" placeholder="https://…" value="${escape(item.priceSourceUrl||'')}" data-field="priceSourceUrl" data-id="${item.id}"/></label>${price?`<div class="small" style="margin-top:6px">目前來源價格：${escape(price)} · ${escape(item.priceCheckedAt||'來源時間未提供')}<br><a href="${escape(item.priceSourceUrl)}" target="_blank" rel="noopener noreferrer">查看價格來源 ↗</a></div>`:'<div class="small subtle" style="margin-top:5px">未列入預算合計（價格或 HTTPS 來源缺漏）</div>'}${item.officialUrl?`<a class="small" href="${escape(item.officialUrl)}" target="_blank" rel="noopener noreferrer">官方網站 ↗</a>`:''}</div></div></article>`}
-function editorView(){const t=state.trip;const items=t.items.filter(i=>i.dayNumber===state.day).sort((a,b)=>a.sortOrder-b.sortOrder);return `${header()}<main class="container"><div class="editor-toolbar"><button class="btn btn-plain btn-sm" data-action="home">←　行程庫</button><div class="save-row"><span class="save-status">${escape(state.saveStatus||'所有變更尚未保存')}</span><button class="btn btn-outline btn-sm" data-action="add-item">＋ 新增景點</button><button class="btn btn-primary" data-action="save-trip" ${state.busy?'disabled':''}>${state.busy?'保存中…':'保存行程'}</button></div></div><div class="editor-heading"><div><div class="eyebrow">TRIP EDITOR</div><h1>${escape(t.title)}</h1><p>${escape(t.destination)}　·　${t.daysCount} 天　·　${labels[t.preferredTransport]}　·　${labels[t.pacePreference]}節奏</p></div><button class="btn btn-soft btn-sm" data-action="explore-more">探索更多景點</button></div><div class="editor-layout"><section class="editor-main"><div class="panel" style="padding:18px"><div class="flex-between"><div><b>每日時間軸</b><span class="small subtle">　手動排序與調整時間</span></div><span class="small subtle">${items.length} 個景點</span></div><div class="day-tabs">${Array.from({length:t.daysCount},(_,i)=>`<button class="day-tab ${state.day===i+1?'active':''}" data-action="day" data-day="${i+1}">第 ${i+1} 天</button>`).join('')}</div>${items.length?`<div class="timeline">${items.map((x,i)=>itemCard(x,i,items)).join('')}</div>`:`<div class="empty-state" style="padding:32px"><div class="empty-icon">⌁</div><b>這一天還沒有景點</b><p class="small">新增景點或從探索清單產生初版排程。</p><button class="btn btn-outline btn-sm" data-action="add-item">＋ 新增景點</button></div>`}<div class="small subtle" style="margin:13px 0 0 37px">可拖曳卡片排序，或使用卡片上的上移／下移按鈕。</div></div></section><aside class="panel budget-panel"><div class="eyebrow">TRIP SUMMARY</div><h3 style="margin:8px 0">預算與健檢</h3>${totalsMarkup(t,state.day)}<div class="review-box"><div class="flex-between"><h3 style="margin:0">保存後 AI 健檢</h3><span class="badge">${escape(state.reviewStatus||'尚未執行')}</span></div>${state.reviewStatus==='分析中…'?'<p class="small subtle" style="margin:10px 0 0">正在檢視已保存的行程…</p>':''}${state.reviewWarnings.length?`<ul>${state.reviewWarnings.map(w=>`<li>${escape(w)}</li>`).join('')}</ul>`:''}${state.reviewStatus==='行程已保存，健檢暫時無法完成'?'<p class="small" style="color:var(--red);margin:10px 0 0">行程已保存，健檢暫時無法完成。可再次按保存重試。</p>':''}</div><div class="small subtle" style="margin-top:13px;line-height:1.6">行程與價格來源需自行確認。目前尚未連接路線服務。</div></aside></div></main>`}
-function render(){if(!state.user){app.innerHTML=viewLogin();renderChat();return}app.innerHTML=state.screen==='dashboard'?viewDashboard():state.screen==='new-form'?newTripView():state.screen==='explore'?newExploreView():editorView();renderChat()}
-function renderChat(){const root=document.querySelector('#ai-chat-root');if(!root)return;if(!state.user){root.innerHTML='';return}root.innerHTML=`<button class="ai-chat-launcher" data-action="open-ai-chat" aria-label="開啟 AI 旅遊助理">✦ <span>AI 旅遊助理</span></button>${state.chatOpen?`<section class="ai-chat-panel" aria-label="AI 旅遊助理對話"><header><div><strong>AI 旅遊助理</strong><small>${firebaseAIEnabled?'Firebase AI Logic':'等待 App Check site key'}</small></div><button class="ai-chat-close" data-action="close-ai-chat" aria-label="關閉對話">×</button></header><div class="ai-chat-messages" id="ai-chat-messages">${state.chatMessages.map(m=>`<div class="ai-chat-message ${m.role}">${escape(m.text)}</div>`).join('')}${state.chatBusy?'<div class="ai-chat-message model">正在思考…</div>':''}</div><form id="ai-chat-form"><textarea name="message" rows="2" maxlength="2000" placeholder="問我目的地、行程或旅行靈感…" ${state.chatBusy||!firebaseAIEnabled?'disabled':''} required></textarea><button class="btn btn-primary" ${state.chatBusy||!firebaseAIEnabled?'disabled':''}>送出</button></form></section>`:''}`;const messages=root.querySelector('#ai-chat-messages');if(messages)messages.scrollTop=messages.scrollHeight}
-async function refreshTrips(){state.trips=await repo.list()}
-function toast(msg,error=false){const el=document.createElement('div');el.className=`toast ${error?'error':''}`;el.textContent=msg;document.querySelector('#toast-root').append(el);setTimeout(()=>el.remove(),3000)}
-function newTrip(){state.trip={title:'',destination:'',daysCount:'',preferredTransport:'',pacePreference:'balanced',items:[],lastAiReview:[]};state.formError={};state.screen='new-form';render()}
-function validateForm(f){const e={};if(!f.destination.trim())e.destination='請輸入目的地。';const n=Number(f.daysCount);if(!Number.isInteger(n)||n<1)e.daysCount='請輸入 1–30 的正整數。';else if(n>30)e.daysCount='天數上限為 30 天，請調整後再繼續。';if(!f.preferredTransport)e.preferredTransport='請選擇主要交通方式。';return e}
-function ensureRoutes(){if(!routes)return;const list=state.trip.items.filter(x=>x.dayNumber===state.day).sort((a,b)=>a.sortOrder-b.sortOrder);for(let i=0;i<list.length-1;i++){const a=list[i],b=list[i+1],key=`${a.id}:${b.id}`;if(!state.routeData[key])routes.getSegment({id:a.id,placeName:a.placeName,locationText:a.locationText},{id:b.id,placeName:b.placeName,locationText:b.locationText},state.trip.preferredTransport).then(r=>{state.routeData[key]=r;if(state.screen==='editor')render()}).catch(()=>{state.routeData[key]={};if(state.screen==='editor')render()})}}
-function syncOrder(day){day.sort((a,b)=>a.sortOrder-b.sortOrder).forEach((x,i)=>x.sortOrder=i)}
-function modalAdd(){const options=state.candidates;if(!options.length){toast('請先使用 Firebase AI Logic 探索景點，再加入行程。',true);return}modal.innerHTML=`<div class="modal-backdrop"><div class="modal"><div class="eyebrow">ADD TO DAY ${state.day}</div><h2 style="margin:8px 0">新增景點</h2><p class="small subtle">選擇已透過 Firebase AI Logic 探索的景點。</p><div class="field"><label for="add-place">景點</label><select id="add-place">${options.map((c,i)=>`<option value="${i}">${escape(c.name)}</option>`).join('')}</select></div><div class="modal-actions"><button class="btn btn-plain" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="confirm-add">加入第 ${state.day} 天</button></div></div></div>`;state.addOptions=options}
-async function saveTrip(){try{validateTripForSave(state.trip);state.busy=true;state.saveStatus='保存中…';state.reviewStatus='';render();const saved=await repo.save(state.trip);state.trip=saved;state.saveStatus=`已保存 · ${fmtDate(saved.updatedAt)}`;state.reviewStatus='分析中…';render();const result=await ai.review(saved);state.trip.lastAiReview=result.warnings;state.trip.reviewedAt=new Date().toISOString();const withReview=await repo.save(state.trip);state.trip=withReview;state.reviewWarnings=result.warnings;state.reviewStatus='已完成';state.saveStatus=`已保存 · ${fmtDate(withReview.updatedAt)}`;toast('行程已保存，健檢完成。')}catch(e){state.reviewStatus=state.saveStatus.includes('已保存')?'行程已保存，健檢暫時無法完成':'保存失敗';toast(e.message||'保存失敗，請保留畫面內容後重試。',true)}finally{state.busy=false;render();if(state.screen==='dashboard')await refreshTrips()}}
-document.addEventListener('click',async e=>{const b=e.target.closest('[data-action]');if(!b)return;const a=b.dataset.action,id=b.dataset.id;if(a==='login'){try{state.user=await auth.signIn();state.screen='dashboard';await refreshTrips();render()}catch(err){toast(err.message||'Google 登入失敗，請重試。',true)}}else if(a==='logout'){await auth.signOut();state.user=null;state.screen='';render()}else if(a==='home'){state.screen='dashboard';state.trip=null;await refreshTrips();render()}else if(a==='new-trip')newTrip();else if(a==='back-to-form'){state.screen='new-form';render()}else if(a==='open-trip'){state.trip=await repo.get(id);if(!state.trip){toast('找不到這筆行程，請重新整理。',true);return}state.day=1;state.reviewWarnings=state.trip.lastAiReview||[];state.reviewStatus=state.trip.reviewedAt?'已完成':'尚未執行';state.saveStatus=`已保存 · ${fmtDate(state.trip.updatedAt)}`;state.screen='editor';render();ensureRoutes()}else if(a==='delete-trip'){const t=state.trips.find(x=>x.id===id);modal.innerHTML=`<div class="modal-backdrop"><div class="modal"><div class="eyebrow">DELETE TRIP</div><h2>刪除「${escape(t?.title)}」？</h2><p class="subtle">此行程及其景點資料會從此瀏覽器移除。</p><div class="modal-actions"><button class="btn btn-plain" data-action="close-modal">取消</button><button class="btn btn-danger" data-action="confirm-delete" data-id="${id}">確認刪除</button></div></div></div>`}else if(a==='close-modal'){modal.innerHTML=''}else if(a==='confirm-delete'){await repo.remove(id);modal.innerHTML='';await refreshTrips();render();toast('行程已刪除。')}else if(a==='toggle-candidate'){const name=b.dataset.name;if(state.selected.has(name))state.selected.delete(name);else state.selected.add(name);render()}else if(a==='make-schedule'){try{state.busy=true;state.busyAction='schedule';render();const items=state.candidates.filter(c=>state.selected.has(c.name));const result=await ai.schedule(state.trip,items);const additions=result.days.flatMap(d=>d.items.map((p,i)=>{const c=items.find(x=>x.name===p.placeName);const existing=state.trip.items.filter(x=>x.dayNumber===d.dayNumber);return {...structuredClone(c),id:crypto.randomUUID(),dayNumber:d.dayNumber,sortOrder:existing.length+i,startTime:p.startTime,endTime:p.endTime,aiReason:p.aiReason}}));state.trip.items=[...state.trip.items,...additions];state.screen='editor';state.day=1;state.busyAction='';state.saveStatus='所有變更尚未保存';state.reviewStatus='尚未執行';state.busy=false;render();ensureRoutes()}catch(err){state.busy=false;state.busyAction='';render();toast(err.message||'排程格式錯誤，請重試。',true)}}else if(a==='explore-more'){state.candidates=[];state.selected=new Set();state.messages=[{role:'assistant',text:'說說你還想加入哪些風景、美食或體驗，我會整理新的候選清單。'}];state.screen='explore';render()}else if(a==='day'){state.day=Number(b.dataset.day);render();ensureRoutes()}else if(a==='add-item')modalAdd();else if(a==='confirm-add'){const c=state.addOptions[Number(document.querySelector('#add-place').value)];if(c){const list=state.trip.items.filter(x=>x.dayNumber===state.day);state.trip.items.push({...structuredClone(c),id:crypto.randomUUID(),dayNumber:state.day,sortOrder:list.length,startTime:'14:00',endTime:'15:30',aiReason:'手動加入，可依旅程節奏調整。'});state.saveStatus='所有變更尚未保存';modal.innerHTML='';render();ensureRoutes()}}else if(a==='move-item'){const item=state.trip.items.find(x=>x.id===id);const list=state.trip.items.filter(x=>x.dayNumber===item.dayNumber).sort((x,y)=>x.sortOrder-y.sortOrder);const ix=list.indexOf(item),to=ix+Number(b.dataset.step);if(list[to]){[list[ix].sortOrder,list[to].sortOrder]=[list[to].sortOrder,list[ix].sortOrder];state.saveStatus='所有變更尚未保存';render();ensureRoutes()}}else if(a==='remove-item'){state.trip.items=state.trip.items.filter(x=>x.id!==id);syncOrder(state.trip.items.filter(x=>x.dayNumber===state.day));state.saveStatus='所有變更尚未保存';render();ensureRoutes()}else if(a==='route-mode'){state.routeModes[`${id}:${b.dataset.next}`]=b.dataset.mode;render()}else if(a==='save-trip'){await saveTrip()}});
-document.addEventListener('submit',async e=>{if(e.target.id==='trip-form'){e.preventDefault();const f=Object.fromEntries(new FormData(e.target));state.formError=validateForm(f);if(Object.keys(state.formError).length){render();return}state.trip={...state.trip,title:`${f.destination} ${f.daysCount} 日遊`,destination:f.destination.trim(),daysCount:Number(f.daysCount),preferredTransport:f.preferredTransport,pacePreference:f.pacePreference,items:[],lastAiReview:[]};state.messages=[{role:'assistant',text:`你好！準備一起探索${state.trip.destination}。你偏好什麼景色、飲食或旅行節奏？`}];state.candidates=[];state.selected=new Set();state.screen='explore';render()}else if(e.target.id==='chat-form'){e.preventDefault();if(state.busy)return;const prompt=new FormData(e.target).get('prompt').trim();if(!prompt)return;state.messages.push({role:'user',text:prompt});state.busy=true;state.busyAction='explore';render();try{const result=await ai.discover(prompt,state.trip.destination);state.candidates=result.items;state.messages.push({role:'assistant',text:`我整理了 ${result.items.length} 個候選方向。選擇有興趣的景點，再產生每日初版安排。公開價格僅在有來源時列出。`})}catch(err){state.messages.push({role:'system',text:`景點探索失敗：${err?.message||'請稍後重試。'}`})}finally{state.busy=false;state.busyAction='';render()}}});
-document.addEventListener('change',e=>{const el=e.target,id=el.dataset.id,field=el.dataset.field;if(field&&id){const item=state.trip?.items.find(x=>x.id===id);if(!item)return;if(field==='priceAmount')item.priceAmount=el.value===''?null:Number(el.value);else if(field==='currency')item.currency=el.value||null;else if(field==='priceSourceUrl'){item.priceSourceUrl=/^https:\/\//.test(el.value)?el.value.trim():null;if(item.priceSourceUrl&&!item.priceCheckedAt)item.priceCheckedAt=new Date().toISOString().slice(0,10)}else item[field]=el.value;state.saveStatus='所有變更尚未保存';render();ensureRoutes()}});
-document.addEventListener('input',e=>{const el=e.target,id=el.dataset.id,field=el.dataset.field;if(!field||!id||!state.trip)return;const item=state.trip.items.find(x=>x.id===id);if(!item)return;item[field]=el.value;state.saveStatus='所有變更尚未保存'});
-let dragId=null;document.addEventListener('dragstart',e=>{const card=e.target.closest('[data-item]');if(card)dragId=card.dataset.item});document.addEventListener('dragover',e=>{if(e.target.closest('[data-item]'))e.preventDefault()});document.addEventListener('drop',e=>{const target=e.target.closest('[data-item]');if(!target||!dragId||dragId===target.dataset.item)return;e.preventDefault();const from=state.trip.items.find(x=>x.id===dragId),to=state.trip.items.find(x=>x.id===target.dataset.item);if(from.dayNumber!==to.dayNumber)return;const list=state.trip.items.filter(x=>x.dayNumber===from.dayNumber).sort((a,b)=>a.sortOrder-b.sortOrder);list.splice(list.indexOf(from),1);list.splice(list.indexOf(to),0,from);list.forEach((x,i)=>x.sortOrder=i);dragId=null;state.saveStatus='所有變更尚未保存';render();ensureRoutes()});
-document.addEventListener('click',e=>{const action=e.target.closest('[data-action]')?.dataset.action;if(action==='open-ai-chat'){state.chatOpen=true;if(!state.chatMessages.length)state.chatMessages=[{role:'model',text:firebaseAIEnabled?'你好！我是 Roamwise 旅遊助理。想去哪裡旅行，或需要什麼規劃建議？':'Google 登入已連線；請先在 src/firebase-config.js 設定已註冊的 reCAPTCHA Enterprise site key，AI 對話才可通過 Firebase App Check。'}];render()}else if(action==='close-ai-chat'){state.chatOpen=false;render()}});
-document.addEventListener('submit',async e=>{if(e.target.id!=='ai-chat-form')return;e.preventDefault();if(state.chatBusy||!firebaseAIEnabled)return;const input=e.target.elements.message;const message=input.value.trim();if(!message)return;state.chatMessages.push({role:'user',text:message});state.chatBusy=true;renderChat();try{if(!ai.createChat)throw Error('Firebase AI Logic 尚未連線。');if(!state.chatSession)state.chatSession=ai.createChat();const answer=await state.chatSession.sendMessage(message);state.chatMessages.push({role:'model',text:answer||'我目前沒有可用的回覆，請再試一次。'})}catch(err){state.chatMessages.push({role:'model',text:`暫時無法取得 AI 回覆：${err.message||'請稍後重試。'}`})}finally{state.chatBusy=false;renderChat()}});
-if(state.user){state.screen='dashboard';refreshTrips().then(render)}else render();
+import { LocalTripRepository } from './services.js';
+import { createFirebaseServices } from './firebase-services.js';
 
+const repo = new LocalTripRepository();
+const services = await createFirebaseServices();
+const { auth } = services;
+if (auth.ready) await auth.ready;
+
+const app = document.querySelector('#app');
+const state = {
+  user: auth.currentUser(),
+  screen: 'dashboard',
+  trips: [],
+  trip: null,
+  activeTripId: null,
+  candidates: [],
+  selected: new Set(),
+  messages: [],
+  chatOpen: false,
+  chatMessages: [],
+};
+
+const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+}[char]));
+const labels = { transit: '大眾運輸', driving: '開車', walking: '步行', mixed: '混合', relaxed: '輕鬆', balanced: '適中', packed: '緊湊' };
+
+const kyotoSpots = [
+  { name: '清水寺', description: '從山坡舞台眺望京都街景，感受東山寺院氛圍。', locationText: '京都市東山區', planDay: 1 },
+  { name: '祇園白川', description: '沿著白川散步，看看傳統街區與石板小路。', locationText: '京都市東山區', planDay: 1 },
+  { name: '伏見稻荷大社', description: '沿著千本鳥居步道散步，依體力安排停留時間。', locationText: '京都市伏見區', planDay: 2 },
+  { name: '嵐山竹林', description: '在竹林小徑與周邊河岸走走，安排一段自然景觀。', locationText: '京都市右京區', planDay: 3 },
+].map(spot => ({ ...spot, officialUrl: null, ticketUrl: null, priceAmount: null, currency: null, priceSourceUrl: null }));
+
+function header() {
+  return `<header class="topbar"><a class="brand" href="#" data-action="home"><span class="brand-mark">✳</span><span>漫遊 Roamwise<small>SMART TRIP PLANNER</small></span></a><div class="top-actions"><span class="badge">AI 示範模式</span><div class="user-chip"><span class="avatar">${escape((state.user?.displayName || '旅')[0])}</span><span>${escape(state.user?.displayName || '示範旅人')}</span></div><button class="btn btn-plain btn-sm" data-action="logout">登出</button></div></header>`;
+}
+
+function viewLogin() {
+  return `<main class="login-page"><section class="login-visual"><div class="brand" style="color:white"><span class="brand-mark" style="background:#ffffff20">✳</span><span>漫遊 Roamwise<small style="color:#d1dfd3">SMART TRIP PLANNER</small></span></div><div><span class="eyebrow" style="color:#c9dfaa">PLAN LIGHT, TRAVEL DEEP</span><h1>把想去的地方，<br>慢慢排進旅程。</h1><p>走一遍京都示範流程，從挑選景點到查看簡易行程表。</p></div><span class="small" style="color:#c3d4c5">固定示範資料，不會呼叫 Gemini。</span></section><section class="login-content"><div class="login-card"><span class="eyebrow">WELCOME, TRAVELER</span><h2>開始體驗 Roamwise</h2><p class="subtle small">可登入 Google，或直接進入京都示範流程。</p><button class="google-btn" data-action="login">◉　使用 Google 登入</button><button class="btn btn-primary" style="width:100%;margin-top:10px" data-action="guest-demo">直接體驗京都示範</button><p class="demo-note">AI 景點與行程使用固定示範資料，不會送出 Gemini 請求。行程只保存在這個瀏覽器。</p></div></section></main>`;
+}
+
+function scheduleTable(trip) {
+  if (!trip?.items?.length) return `<section class="panel schedule-panel"><div class="eyebrow">SAMPLE ITINERARY</div><h2>簡易行程表</h2><p class="subtle small">完成景點挑選後，示範行程會顯示在這裡。</p></section>`;
+  const rows = [...trip.items].sort((a, b) => a.dayNumber - b.dayNumber || a.sortOrder - b.sortOrder)
+    .map(item => `<tr><td><span class="day-label">第 ${item.dayNumber} 天</span></td><td>${escape(item.startTime)}–${escape(item.endTime)}</td><td><strong>${escape(item.placeName)}</strong><small>${escape(item.locationText)}</small></td><td>${escape(item.aiReason)}</td></tr>`).join('');
+  return `<section class="panel schedule-panel"><div class="flex-between"><div><div class="eyebrow">SAMPLE ITINERARY</div><h2 style="margin:7px 0 4px">${escape(trip.title)}</h2><p class="small subtle">${trip.daysCount} 天・${labels[trip.preferredTransport] || '大眾運輸'}・${trip.items.length} 個示範景點</p></div><button class="btn btn-outline btn-sm" data-action="new-trip">重新體驗</button></div><div class="schedule-table-wrap"><table class="schedule-table"><thead><tr><th>日期</th><th>時間</th><th>景點</th><th>安排</th></tr></thead><tbody>${rows}</tbody></table></div><p class="demo-note">固定示範內容，時間與景點順序僅供流程展示；行程已保存在此瀏覽器。</p></section>`;
+}
+
+function viewDashboard() {
+  const trip = state.trips.find(item => item.id === state.activeTripId) || state.trips.find(item => item.items?.length);
+  return `${header()}<main class="container"><div class="hero-row"><div class="hero-copy"><div class="eyebrow">YOUR TRAVEL COLLECTION</div><h1>每一段旅程，都有自己的節奏。</h1><p>體驗從京都景點靈感到簡易行程表的規劃流程。</p></div><button class="btn btn-primary" data-action="new-trip">＋　建立京都示範行程</button></div>${scheduleTable(trip)}<section class="dashboard-notes"><div class="panel"><div class="eyebrow">DEMO FLOW</div><h3>示範流程</h3><p>設定旅程 → 挑選景點 → 產生行程表</p></div><div class="panel"><div class="eyebrow">DATA MODE</div><h3>固定資料展示</h3><p>不會呼叫 Firebase AI Logic 或消耗 Gemini 配額。</p></div></section></main>`;
+}
+
+function newTripView() {
+  return `${header()}<main class="container"><button class="btn btn-plain btn-sm" data-action="home">←　返回主頁</button><div class="hero-row" style="margin:19px 0 22px"><div class="hero-copy"><div class="eyebrow">NEW JOURNEY</div><h1>設定京都示範旅程</h1><p>簡單設定旅遊天數與節奏，接著挑選想去的地方。</p></div></div><div class="wizard-layout"><section class="panel"><h3>行程基本設定</h3><p class="small subtle">這個版本固定使用日本京都的示範景點。</p><form id="trip-form" novalidate><div class="field"><label for="destination">目的地</label><input id="destination" value="日本京都" readonly /></div><div class="field"><label for="days">旅遊天數 *</label><input id="days" name="daysCount" type="number" min="1" max="30" value="5" required /></div><div class="field"><label for="transport">主要交通偏好</label><select id="transport" name="preferredTransport"><option value="transit">大眾運輸</option><option value="mixed">混合</option><option value="walking">步行</option><option value="driving">開車</option></select></div><div class="field"><label for="pace">行程節奏</label><select id="pace" name="pacePreference"><option value="balanced">適中</option><option value="relaxed">輕鬆</option><option value="packed">緊湊</option></select></div><button class="btn btn-primary" style="width:100%" type="submit">開始探索京都景點　→</button></form></section><section class="panel" style="min-height:370px"><div class="eyebrow">HOW IT WORKS</div><h2 style="margin:9px 0">先選景點，再看行程表。</h2><p class="subtle" style="line-height:1.8">下一步會在旅遊靈感對話中直接顯示四個京都景點。選好後，網站會立即產生固定的示範時間表。</p><div class="stat-row"><span>01　探索靈感</span><span>京都景點清單</span></div><div class="stat-row"><span>02　挑選景點</span><span>可自行勾選</span></div><div class="stat-row"><span>03　查看行程</span><span>回到主頁呈現</span></div><p class="demo-note">全程使用本機固定資料，無須等待 AI 回覆。</p></section></div></main>`;
+}
+
+function candidateCard(spot, index) {
+  const selected = state.selected.has(spot.name);
+  return `<article class="candidate-card"><div class="flex-between"><div><span class="badge">京都景點 ${index + 1}</span><h3 style="margin-top:8px">${escape(spot.name)}</h3></div><button class="btn ${selected ? 'btn-soft' : 'btn-outline'} btn-sm" data-action="toggle-candidate" data-name="${escape(spot.name)}">${selected ? '✓ 已加入' : '＋ 加入行程'}</button></div><p>${escape(spot.description)}</p><div class="meta-line">⌖ ${escape(spot.locationText)}</div></article>`;
+}
+
+function newExploreView() {
+  return `${header()}<main class="container"><button class="btn btn-plain btn-sm" data-action="back-to-setup">←　返回旅程設定</button><div class="hero-row" style="margin:15px 0 20px"><div class="hero-copy"><div class="eyebrow">EXPLORE KYOTO</div><h1>${escape(state.trip.title)}</h1><p>挑選想加入的景點，再產生示範行程。</p></div><div class="save-row"><span class="badge">AI 示範模式</span><button class="btn btn-primary" data-action="make-schedule" ${state.selected.size ? '' : 'disabled'}>依已選景點產生行程表　→</button></div></div><div class="wizard-layout"><aside class="panel"><div class="eyebrow">TRIP BRIEF</div><h3 style="margin-top:8px">旅程摘要</h3><p class="small subtle" style="line-height:1.7">想看寺院、傳統街區和自然景觀，這裡先列出幾個京都景點供挑選。</p><div class="stat-row"><span>目的地</span><b>日本京都</b></div><div class="stat-row"><span>旅遊天數</span><b>${state.trip.daysCount} 天</b></div><div class="stat-row"><span>已選景點</span><b>${state.selected.size} 個</b></div><div class="review-box"><span class="small">示範資料</span><p class="small subtle" style="margin:7px 0 0;line-height:1.6">景點名稱與安排為固定展示內容，並非即時 AI 查詢。</p></div></aside><section class="panel chat-panel"><div class="chat-header"><div><b>旅遊靈感對話</b><div class="small subtle">京都景點示範流程</div></div><span class="badge">固定示範回覆</span></div><div class="chat-body" id="chat-body">${state.messages.map(message => `<div class="message ${message.role}">${escape(message.text)}</div>`).join('')}</div><div class="candidates"><div class="section-label"><b>京都候選景點</b><span class="small subtle">選取後產生行程</span></div><div class="candidate-grid">${state.candidates.map(candidateCard).join('')}</div><div class="small subtle" style="margin-top:12px">示範景點資訊，請以官方公告為準。</div></div></section></div></main>`;
+}
+
+function renderChat() {
+  const root = document.querySelector('#ai-chat-root');
+  if (!root || !state.user) return;
+  root.innerHTML = `<button class="ai-chat-launcher" data-action="open-ai-chat" aria-label="開啟示範旅遊助理">✦ <span>旅遊助理示範</span></button>${state.chatOpen ? `<section class="ai-chat-panel" aria-label="示範旅遊助理對話"><header><div><strong>旅遊助理示範</strong><small>固定回覆・不連線 Gemini</small></div><button class="ai-chat-close" data-action="close-ai-chat" aria-label="關閉對話">×</button></header><div class="ai-chat-messages" id="ai-chat-messages">${state.chatMessages.map(message => `<div class="ai-chat-message ${message.role}">${escape(message.text)}</div>`).join('')}</div><form id="ai-chat-form"><textarea name="message" rows="2" maxlength="500" placeholder="試試輸入：京都有哪些景點？" required></textarea><button class="btn btn-primary">送出</button></form></section>` : ''}`;
+  const messages = root.querySelector('#ai-chat-messages');
+  if (messages) messages.scrollTop = messages.scrollHeight;
+}
+
+function render() {
+  if (!state.user) app.innerHTML = viewLogin();
+  else if (state.screen === 'setup') app.innerHTML = newTripView();
+  else if (state.screen === 'explore') app.innerHTML = newExploreView();
+  else app.innerHTML = viewDashboard();
+  renderChat();
+}
+
+async function refreshTrips() { state.trips = await repo.list(); }
+function toast(message, isError = false) {
+  const node = document.createElement('div');
+  node.className = `toast ${isError ? 'error' : ''}`;
+  node.textContent = message;
+  document.querySelector('#toast-root').append(node);
+  setTimeout(() => node.remove(), 3000);
+}
+
+function startTrip() {
+  state.trip = { id: crypto.randomUUID(), title: '日本京都 5 日遊', destination: '日本京都', daysCount: 5, preferredTransport: 'transit', pacePreference: 'balanced', items: [] };
+  state.screen = 'setup';
+  render();
+}
+
+function createSchedule(trip, selectedSpots) {
+  const dailyCounts = new Map();
+  return selectedSpots.map((spot, index) => {
+    const dayNumber = Math.min(spot.planDay, trip.daysCount);
+    const slotIndex = dailyCounts.get(dayNumber) || 0;
+    dailyCounts.set(dayNumber, slotIndex + 1);
+    const times = [['09:00', '11:00'], ['13:30', '15:00'], ['15:30', '17:00'], ['17:30', '18:30']][slotIndex] || ['09:00', '10:30'];
+    return {
+      id: crypto.randomUUID(), placeName: spot.name, description: spot.description,
+      locationText: spot.locationText, dayNumber, sortOrder: index,
+      startTime: times[0], endTime: times[1], aiReason: '京都行程示範安排。',
+      priceAmount: null, currency: null, priceSourceUrl: null,
+    };
+  });
+}
+
+document.addEventListener('click', async event => {
+  const button = event.target.closest('[data-action]');
+  if (!button) return;
+  const action = button.dataset.action;
+
+  if (action === 'login') {
+    try { state.user = await auth.signIn(); await refreshTrips(); state.screen = 'dashboard'; render(); }
+    catch (error) { toast(error.message || 'Google 登入失敗，請重試。', true); }
+  } else if (action === 'guest-demo') {
+    state.user = { displayName: '示範旅人', isGuestDemo: true };
+    await refreshTrips();
+    state.screen = 'dashboard';
+    render();
+  } else if (action === 'logout') {
+    if (!state.user.isGuestDemo) await auth.signOut();
+    state.user = null; state.screen = 'dashboard'; state.chatOpen = false; render();
+  } else if (action === 'home') {
+    state.screen = 'dashboard'; state.activeTripId = null; await refreshTrips(); render();
+  } else if (action === 'new-trip') {
+    startTrip();
+  } else if (action === 'back-to-setup') {
+    state.screen = 'setup'; render();
+  } else if (action === 'toggle-candidate') {
+    const name = button.dataset.name;
+    if (state.selected.has(name)) state.selected.delete(name); else state.selected.add(name);
+    render();
+  } else if (action === 'make-schedule') {
+    const selectedSpots = state.candidates.filter(spot => state.selected.has(spot.name));
+    if (!selectedSpots.length) return;
+    state.trip.items = createSchedule(state.trip, selectedSpots);
+    try {
+      state.trip = await repo.save(state.trip);
+      await refreshTrips();
+      state.activeTripId = state.trip.id;
+      state.screen = 'dashboard';
+      render();
+      toast('京都示範行程已產生並保存。');
+    } catch (error) { toast(error.message || '無法保存示範行程。', true); }
+  } else if (action === 'open-trip') {
+    state.activeTripId = button.dataset.id; state.screen = 'dashboard'; render();
+  } else if (action === 'delete-trip') {
+    await repo.remove(button.dataset.id); await refreshTrips(); state.activeTripId = null; render();
+  } else if (action === 'open-ai-chat') {
+    state.chatOpen = true;
+    if (!state.chatMessages.length) state.chatMessages = [{ role: 'model', text: '你好！我是旅遊助理示範。這裡可以試看京都景點與行程的固定回覆。' }];
+    renderChat();
+  } else if (action === 'close-ai-chat') {
+    state.chatOpen = false; renderChat();
+  }
+});
+
+document.addEventListener('submit', async event => {
+  if (event.target.id === 'trip-form') {
+    event.preventDefault();
+    const form = Object.fromEntries(new FormData(event.target));
+    const days = Number(form.daysCount);
+    if (!Number.isInteger(days) || days < 1 || days > 30) { toast('請輸入 1–30 天。', true); return; }
+    state.trip.daysCount = days;
+    state.trip.title = `日本京都 ${days} 日遊`;
+    state.trip.preferredTransport = form.preferredTransport;
+    state.trip.pacePreference = form.pacePreference;
+    state.candidates = kyotoSpots.map(spot => ({ ...spot }));
+    state.selected = new Set();
+    state.messages = [
+      { role: 'assistant', text: '你好！準備一起探索日本京都。你喜歡寺院、傳統街區，還是自然景觀？' },
+      { role: 'user', text: '我想看看寺院、傳統街區和自然景觀。' },
+      { role: 'assistant', text: '這裡先準備了幾個京都景點供你挑選。選好後就能在主頁看到簡易行程表。' },
+    ];
+    state.screen = 'explore';
+    render();
+  } else if (event.target.id === 'ai-chat-form') {
+    event.preventDefault();
+    const field = event.target.elements.message;
+    const question = field.value.trim();
+    if (!question) return;
+    state.chatMessages.push({ role: 'user', text: question });
+    state.chatMessages.push({ role: 'model', text: '京都示範景點包含清水寺、祇園白川、伏見稻荷大社和嵐山竹林。這是固定展示回覆，不會呼叫 Gemini。' });
+    renderChat();
+  }
+});
+
+if (state.user) { state.screen = 'dashboard'; refreshTrips().then(render); }
+render();

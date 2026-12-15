@@ -11,8 +11,3 @@ export const isFirebaseConfigured = Object.values(firebaseConfig).every(
   (value) => value && !value.startsWith("REPLACE_")
 );
 
-// Public reCAPTCHA Enterprise site key registered for this Web app in App Check.
-// AI Logic enforcement requires App Check to be initialized before calling Gemini.
-export const recaptchaEnterpriseSiteKey = "6LevFCkuAAAAACEIblg7bKQhvRClA98ndUfDcOll";
-export const isAppCheckConfigured = !recaptchaEnterpriseSiteKey.startsWith("REPLACE_");
-
